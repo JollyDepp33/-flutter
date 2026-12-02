@@ -1,9 +1,13 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'imt_state.dart';
+import '../data/imt_record.dart';
+import '../data/imt_storage.dart';
 
 class ImtCubit extends Cubit<ImtState> {
-  ImtCubit() : super(const ImtState());
+  ImtCubit() : super(const ImtState(isBusy: true));
+
+  final ImtStorage _storage = ImtStorage();
 
   double? _parseNumber(String value) {
     final text = value.trim().replaceAll(',', '.');
@@ -15,7 +19,36 @@ class ImtCubit extends Cubit<ImtState> {
     return double.tryParse(text);
   }
 
+  Future<void> restore() async {
+    try {
+      final record = await _storage.loadLast();
+
+      if (isClosed) return;
+
+      if (record == null) {
+        emit(const ImtState());
+        return;
+      }
+
+      emit(
+        ImtState(
+          weightText: record.weightText,
+          heightText: record.heightText,
+          agreement: record.agreement,
+          bmi: record.bmi,
+          category: record.category,
+          saved: true,
+        ),
+      );
+    } catch (_) {
+      if (!isClosed) {
+        emit(const ImtState(storageMessage: 'Не удалось восстановить расчёт'));
+      }
+    }
+  }
+
   void changeWeight(String value) {
+    if (state.isBusy) return;
     emit(
       ImtState(
         weightText: value,
@@ -26,6 +59,7 @@ class ImtCubit extends Cubit<ImtState> {
   }
 
   void changeHeight(String value) {
+    if (state.isBusy) return;
     emit(
       ImtState(
         weightText: state.weightText,
@@ -36,6 +70,7 @@ class ImtCubit extends Cubit<ImtState> {
   }
 
   void changeAgreement(bool value) {
+    if (state.isBusy) return;
     emit(
       ImtState(
         weightText: state.weightText,
@@ -45,7 +80,8 @@ class ImtCubit extends Cubit<ImtState> {
     );
   }
 
-  void calculate() {
+  Future<void> calculate() async {
+    if (state.isBusy) return;
     final weight = _parseNumber(state.weightText);
     final height = _parseNumber(state.heightText);
 
@@ -112,18 +148,96 @@ class ImtCubit extends Cubit<ImtState> {
       category = 'Ожирение третьей степени (морбидное)';
     }
 
+    final record = ImtRecord(
+      weightText: state.weightText,
+      heightText: state.heightText,
+      agreement: state.agreement,
+      bmi: bmi,
+      category: category,
+      createdAt: DateTime.now(),
+    );
+
     emit(
       ImtState(
-        weightText: state.weightText,
-        heightText: state.heightText,
-        agreement: state.agreement,
-        bmi: bmi,
-        category: category,
+        weightText: record.weightText,
+        heightText: record.heightText,
+        agreement: record.agreement,
+        isBusy: true,
       ),
     );
+
+    await saveCalculation(record);
   }
 
-  void reset() {
-    emit(const ImtState());
+  Future<void> reset() async {
+    if (state.isBusy) return;
+
+    final previous = state;
+
+    emit(
+      ImtState(
+        weightText: previous.weightText,
+        heightText: previous.heightText,
+        agreement: previous.agreement,
+        bmi: previous.bmi,
+        category: previous.category,
+        saved: previous.saved,
+        isBusy: true,
+      ),
+    );
+
+    try {
+      await _storage.clearLast();
+
+      if (!isClosed) {
+        emit(const ImtState());
+      }
+    } catch (_) {
+      if (!isClosed) {
+        emit(
+          ImtState(
+            weightText: previous.weightText,
+            heightText: previous.heightText,
+            agreement: previous.agreement,
+            bmi: previous.bmi,
+            category: previous.category,
+            saved: previous.saved,
+            storageMessage: 'Не удалось сбросить расчёт',
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> saveCalculation(ImtRecord record) async {
+    bool saved = false;
+    String? message;
+
+    try {
+      await _storage.saveHistory(record);
+      saved = true;
+
+      try {
+        await _storage.saveLast(record);
+      } catch (_) {
+        message = 'История сохранена, но последний расчёт не сохранён';
+      }
+    } catch (_) {
+      message = 'Не удалось сохранить расчёт';
+    }
+
+    if (isClosed) return;
+
+    emit(
+      ImtState(
+        weightText: record.weightText,
+        heightText: record.heightText,
+        agreement: record.agreement,
+        bmi: record.bmi,
+        category: record.category,
+        saved: saved,
+        storageMessage: message,
+      ),
+    );
   }
 }

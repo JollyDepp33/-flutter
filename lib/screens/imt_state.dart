@@ -10,6 +10,10 @@ class ImtState {
   final double? bmi;
   final String? category;
 
+  final bool isBusy;
+  final String? storageMessage;
+  final bool saved;
+
   const ImtState({
     this.weightText = '',
     this.heightText = '',
@@ -19,6 +23,9 @@ class ImtState {
     this.agreementError,
     this.bmi,
     this.category,
+    this.isBusy = false,
+    this.storageMessage,
+    this.saved = false,
   });
 
   bool get hasResult => bmi != null;
